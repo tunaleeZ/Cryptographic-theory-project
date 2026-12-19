@@ -15,7 +15,7 @@ from classical.substitution import (
 from classical.vigenere import vigenere_decrypt, vigenere_encrypt
 from core.alphabet_mapping import ALPHABETS
 from core.matrix_operations import determinant_mod
-from core.modular_arithmetic import gcd
+from core.modular_arithmetic import gcd, modinv
 from modern.aes import aes_decrypt, aes_encrypt
 from modern.des import des_decrypt, des_encrypt
 
@@ -92,11 +92,18 @@ def demo_multiplicative() -> None:
     text = _read_nonempty("Nhập plaintext: ")
     key = int(_read_nonempty("Nhập key (phải khả nghịch với 36): "))
     alphabet = "Z36"
+    g = gcd(key, 36)
     print("Bước 1: Kiểm tra khả nghịch")
-    print(f"  gcd({key}, 36) = {gcd(key, 36)}")
-    if gcd(key, 36) != 1:
-        _print_pass_fail(False, f"Khóa {key} không khả nghịch modulo 36 vì gcd != 1.")
+    print(f"  gcd({key}, 36) = {g}")
+    if g != 1:
+        print(f"  Không tồn tại nghịch đảo {key}^(-1) mod 36 vì gcd({key}, 36) = {g} != 1.")
+        print("  Ánh xạ E(x) = (x * K) mod 36 không đơn ánh (nhiều ký tự rõ trùng 1 ký tự mã),")
+        print("  nên không thể giải mã duy nhất để khôi phục bản rõ.")
+        _print_pass_fail(False, f"Từ chối khóa K={key} trên Z36 vì không khả nghịch (gcd({key}, 36) = {g} != 1).")
         return
+    inv = modinv(key, 36)
+    print(f"  Khóa hợp lệ: {key}^(-1) mod 36 = {inv}")
+    print("Bước 2: Mã hóa từng ký tự")
     cipher = []
     for ch in text:
         lower = ch.lower()
@@ -112,8 +119,8 @@ def demo_multiplicative() -> None:
     dec = multiplicative_decrypt(cipher_text, key, alphabet)
     _print_result("Ciphertext", cipher_text)
     _print_result("Decrypted", dec)
-    ok = dec == text
-    _print_pass_fail(ok, "Giải mã khớp plaintext" if ok else f"Mã hóa/giải mã không khớp: {dec!r} != {text!r}")
+    ok = dec.lower() == text.lower()
+    _print_pass_fail(ok, "Giải mã khớp plaintext (không phân biệt hoa/thường trên Z36)" if ok else f"Mã hóa/giải mã không khớp: {dec!r} != {text!r}")
 
 
 def demo_affine() -> None:
