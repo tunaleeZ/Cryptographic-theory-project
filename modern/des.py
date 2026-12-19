@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import shutil
-import subprocess
-
 
 IP = [58, 50, 42, 34, 26, 18, 10, 2, 60, 52, 44, 36, 28, 20, 12, 4,
       62, 54, 46, 38, 30, 22, 14, 6, 64, 56, 48, 40, 32, 24, 16, 8,
@@ -54,16 +51,16 @@ SBOX = [
     [[2, 12, 4, 1, 7, 10, 11, 6, 8, 5, 3, 15, 13, 0, 14, 9],
      [14, 11, 2, 12, 4, 7, 13, 1, 5, 0, 15, 10, 3, 9, 8, 6],
      [4, 2, 1, 11, 10, 13, 7, 8, 15, 9, 12, 5, 6, 3, 0, 14],
-     [11, 8, 12, 7, 1, 14, 2, 13, 6, 15, 0, 3, 10, 4, 5, 9]],
+     [11, 8, 12, 7, 1, 14, 2, 13, 6, 15, 0, 9, 10, 4, 5, 3]],
     [[12, 1, 10, 15, 9, 2, 6, 8, 0, 13, 3, 4, 14, 7, 5, 11],
-     [10, 15, 4, 2, 7, 12, 9, 5, 6, 1, 13, 14, 0, 3, 11, 8],
+     [10, 15, 4, 2, 7, 12, 9, 5, 6, 1, 13, 14, 0, 11, 3, 8],
      [9, 14, 15, 5, 2, 8, 12, 3, 7, 0, 4, 10, 1, 13, 11, 6],
      [4, 3, 2, 12, 9, 5, 15, 10, 11, 14, 1, 7, 6, 0, 8, 13]],
     [[4, 11, 2, 14, 15, 0, 8, 13, 3, 12, 9, 7, 5, 10, 6, 1],
      [13, 0, 11, 7, 4, 9, 1, 10, 14, 3, 5, 12, 2, 15, 8, 6],
      [1, 4, 11, 13, 12, 3, 7, 14, 10, 15, 6, 8, 0, 5, 9, 2],
      [6, 11, 13, 8, 1, 4, 10, 7, 9, 5, 0, 15, 14, 2, 3, 12]],
-    [[13, 2, 11, 12, 1, 10, 6, 5, 9, 0, 3, 15, 14, 8, 7, 4],
+    [[13, 2, 8, 4, 6, 15, 11, 1, 10, 9, 3, 14, 5, 0, 12, 7],
      [1, 15, 13, 8, 10, 3, 7, 4, 12, 5, 6, 11, 0, 14, 9, 2],
      [7, 11, 4, 1, 9, 12, 14, 2, 0, 6, 10, 13, 15, 3, 5, 8],
      [2, 1, 14, 7, 4, 10, 8, 13, 15, 12, 9, 0, 3, 5, 6, 11]],
@@ -107,72 +104,43 @@ def _f(right: int, sub_key: int) -> int:
     out = 0
     for i in range(8):
         chunk = (xored >> (48 - (i + 1) * 6)) & 0x3F
-        row = ((chunk >> 5) & 0b01) | ((chunk & 0b01) << 1)
+        row = ((chunk >> 4) & 0b10) | (chunk & 0b01)
         col = (chunk >> 1) & 0x0F
         value = SBOX[i][row][col]
         out = (out << 4) | value
     return _permute(out, P, 32)
 
 
-def _des_openssl_encrypt(plaintext_hex: str, key_hex: str) -> str:
-    openssl = shutil.which("openssl")
-    if not openssl:
-        raise RuntimeError("OpenSSL không có sẵn trên hệ thống để thực hiện DES chuẩn.")
-
-    result = subprocess.run(
-        [openssl, "enc", "-provider", "legacy", "-des-ecb", "-K", key_hex, "-nopad", "-nosalt"],
-        input=bytes.fromhex(plaintext_hex),
-        capture_output=True,
-        check=True,
-    )
-    return result.stdout.hex().upper()
-
-
-def _des_openssl_decrypt(ciphertext_hex: str, key_hex: str) -> str:
-    openssl = shutil.which("openssl")
-    if not openssl:
-        raise RuntimeError("OpenSSL không có sẵn trên hệ thống để thực hiện DES chuẩn.")
-
-    result = subprocess.run(
-        [openssl, "enc", "-provider", "legacy", "-des-ecb", "-d", "-K", key_hex, "-nopad", "-nosalt"],
-        input=bytes.fromhex(ciphertext_hex),
-        capture_output=True,
-        check=True,
-    )
-    return result.stdout.hex().upper()
+def _des_process(block_hex: str, subkeys: list[int], mode: str, trace: bool = False) -> str:
+    text = int(block_hex, 16)
+    block = _permute(text, IP, 64)
+    left = (block >> 32) & 0xFFFFFFFF
+    right = block & 0xFFFFFFFF
+    if trace:
+        print(f"  [{mode}] Sau IP: L0={left:08X}, R0={right:08X}")
+    for round_idx, subkey in enumerate(subkeys, start=1):
+        f_out = _f(right, subkey)
+        new_left = right
+        new_right = left ^ f_out
+        if trace:
+            key_num = round_idx if mode == "ENCRYPT" else 17 - round_idx
+            print(
+                f"  Vòng {round_idx:2d} (K{key_num:02d}={subkey:012X}): "
+                f"F(R,K)={f_out:08X} -> L{round_idx:02d}={new_left:08X}, R{round_idx:02d}={new_right:08X}"
+            )
+        left, right = new_left, new_right
+    final = ((right << 32) | left) & 0xFFFFFFFFFFFFFFFF
+    output = _permute(final, FP, 64)
+    if trace:
+        print(f"  [{mode}] Sau Swap (R16||L16)={final:016X} -> Sau FP={output:016X}")
+    return format(output, "016X")
 
 
-def des_encrypt(plaintext: str, key: str) -> str:
-    if shutil.which("openssl"):
-        return _des_openssl_encrypt(plaintext, key)
-
-    text = int(plaintext, 16)
+def des_encrypt(plaintext: str, key: str, trace: bool = False) -> str:
     subkeys = _generate_subkeys(key)
-    block = _permute(text, IP, 64)
-    left = (block >> 32) & 0xFFFFFFFF
-    right = block & 0xFFFFFFFF
-    for subkey in subkeys:
-        new_left = right
-        new_right = left ^ _f(right, subkey)
-        left, right = new_left, new_right
-    final = ((right << 32) | left) & 0xFFFFFFFFFFFFFFFF
-    ciphertext = _permute(final, FP, 64)
-    return format(ciphertext, '016X')
+    return _des_process(plaintext, subkeys, mode="ENCRYPT", trace=trace)
 
 
-def des_decrypt(ciphertext: str, key: str) -> str:
-    if shutil.which("openssl"):
-        return _des_openssl_decrypt(ciphertext, key)
-
+def des_decrypt(ciphertext: str, key: str, trace: bool = False) -> str:
     subkeys = _generate_subkeys(key)[::-1]
-    text = int(ciphertext, 16)
-    block = _permute(text, IP, 64)
-    left = (block >> 32) & 0xFFFFFFFF
-    right = block & 0xFFFFFFFF
-    for subkey in subkeys:
-        new_left = right
-        new_right = left ^ _f(right, subkey)
-        left, right = new_left, new_right
-    final = ((right << 32) | left) & 0xFFFFFFFFFFFFFFFF
-    plaintext = _permute(final, FP, 64)
-    return format(plaintext, '016X')
+    return _des_process(ciphertext, subkeys, mode="DECRYPT", trace=trace)

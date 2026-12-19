@@ -146,37 +146,79 @@ def _expand_key(key_hex: str) -> list[list[list[int]]]:
     return round_keys
 
 
-def aes_encrypt(plaintext: str, key_hex: str) -> str:
+def _state_hex(state: list[list[int]]) -> str:
+    return bytes(_state_to_bytes(state)).hex().upper()
+
+
+def aes_encrypt(plaintext: str, key_hex: str, trace: bool = False) -> str:
     block = bytes.fromhex(plaintext)
     if len(block) != 16:
         raise ValueError("Plaintext AES phải đúng 128 bit (16 byte)")
     state = _bytes_to_state(block)
     round_keys = _expand_key(key_hex)
+    if trace:
+        print(f"  [ENCRYPT] State ban đầu         : {_state_hex(state)}")
     _add_round_key(state, round_keys[0])
+    if trace:
+        print(f"  Vòng  0 | AddRoundKey (RK00={_state_hex(round_keys[0])}) -> {_state_hex(state)}")
     for round_index in range(1, 10):
         _sub_bytes(state)
+        sb = _state_hex(state)
         _shift_rows(state)
+        sr = _state_hex(state)
         _mix_columns(state)
+        mc = _state_hex(state)
         _add_round_key(state, round_keys[round_index])
+        if trace:
+            print(
+                f"  Vòng {round_index:2d} | SubBytes={sb} | ShiftRows={sr} | "
+                f"MixColumns={mc} | AddRoundKey(RK{round_index:02d})={_state_hex(state)}"
+            )
     _sub_bytes(state)
+    sb = _state_hex(state)
     _shift_rows(state)
+    sr = _state_hex(state)
     _add_round_key(state, round_keys[10])
-    return bytes(_state_to_bytes(state)).hex().upper()
+    if trace:
+        print(
+            f"  Vòng 10 | SubBytes={sb} | ShiftRows={sr} | "
+            f"AddRoundKey(RK10)={_state_hex(state)}"
+        )
+    return _state_hex(state)
 
 
-def aes_decrypt(ciphertext: str, key_hex: str) -> str:
+def aes_decrypt(ciphertext: str, key_hex: str, trace: bool = False) -> str:
     block = bytes.fromhex(ciphertext)
     if len(block) != 16:
         raise ValueError("Ciphertext AES phải đúng 128 bit (16 byte)")
     state = _bytes_to_state(block)
     round_keys = _expand_key(key_hex)
+    if trace:
+        print(f"  [DECRYPT] Ciphertext ban đầu    : {_state_hex(state)}")
     _add_round_key(state, round_keys[10])
+    if trace:
+        print(f"  Vòng 10 | AddRoundKey (RK10={_state_hex(round_keys[10])}) -> {_state_hex(state)}")
     for round_index in range(9, 0, -1):
         _inv_shift_rows(state)
+        isr = _state_hex(state)
         _inv_sub_bytes(state)
+        isb = _state_hex(state)
         _add_round_key(state, round_keys[round_index])
+        ark = _state_hex(state)
         _inv_mix_columns(state)
+        if trace:
+            print(
+                f"  Vòng {round_index:2d} | InvShiftRows={isr} | InvSubBytes={isb} | "
+                f"AddRoundKey(RK{round_index:02d})={ark} | InvMixColumns={_state_hex(state)}"
+            )
     _inv_shift_rows(state)
+    isr = _state_hex(state)
     _inv_sub_bytes(state)
+    isb = _state_hex(state)
     _add_round_key(state, round_keys[0])
-    return bytes(_state_to_bytes(state)).hex().upper()
+    if trace:
+        print(
+            f"  Vòng  0 | InvShiftRows={isr} | InvSubBytes={isb} | "
+            f"AddRoundKey(RK00)={_state_hex(state)}"
+        )
+    return _state_hex(state)

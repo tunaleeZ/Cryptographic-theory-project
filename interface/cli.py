@@ -14,7 +14,7 @@ from classical.substitution import (
 )
 from classical.vigenere import vigenere_decrypt, vigenere_encrypt
 from core.alphabet_mapping import ALPHABETS
-from core.matrix_operations import determinant_mod
+from core.matrix_operations import determinant_mod, invert_matrix_mod, matrix_vector_multiply
 from core.modular_arithmetic import gcd, modinv
 from modern.aes import aes_decrypt, aes_encrypt
 from modern.des import des_decrypt, des_encrypt
@@ -67,23 +67,41 @@ def demo_shift() -> None:
         _print_pass_fail(False, f"Alphabet '{alphabet}' không hợp lệ. Chỉ hỗ trợ Z26 hoặc Z36.")
         return
     letters = ALPHABETS[alphabet]
-    print("Bước 1: Xử lý từng ký tự")
+    modulus = len(letters)
+    print(f"Bước 1: Mã hóa từng ký tự trên {alphabet} (E(x) = (x + {key}) mod {modulus})")
     cipher = []
     for ch in text:
         lower = ch.lower()
         if lower in letters:
             idx = letters.index(lower)
-            enc = (idx + key) % len(letters)
+            enc = (idx + key) % modulus
             out = letters[enc]
-            cipher.append(out.upper() if ch.isupper() else out)
-            print(f"  {ch} -> idx={idx}, E(x)=({idx}+{key}) mod {len(letters)} = {enc} -> {out}")
+            out_ch = out.upper() if ch.isupper() else out
+            cipher.append(out_ch)
+            print(f"  {ch} -> idx={idx}, E(x)=({idx} + {key}) mod {modulus} = {enc} -> {out_ch}")
         else:
             cipher.append(ch)
+            print(f"  {ch!r} -> giữ nguyên")
     cipher_text = "".join(cipher)
+
+    print(f"Bước 2: Giải mã từng ký tự trên {alphabet} (D(y) = (y - {key}) mod {modulus})")
+    decrypted = []
+    for ch in cipher_text:
+        lower = ch.lower()
+        if lower in letters:
+            idx = letters.index(lower)
+            dec_idx = (idx - key) % modulus
+            out = letters[dec_idx]
+            out_ch = out.upper() if ch.isupper() else out
+            decrypted.append(out_ch)
+            print(f"  {ch} -> idx={idx}, D(y)=({idx} - {key}) mod {modulus} = {dec_idx} -> {out_ch}")
+        else:
+            decrypted.append(ch)
+            print(f"  {ch!r} -> giữ nguyên")
     dec = shift_decrypt(cipher_text, key, alphabet)
     _print_result("Ciphertext", cipher_text)
     _print_result("Decrypted", dec)
-    ok = dec == text
+    ok = (dec.lower() == text.lower()) if alphabet == "Z36" else (dec == text)
     _print_pass_fail(ok, "Giải mã quay về đúng plaintext" if ok else f"Giải mã không khớp: {dec!r} != {text!r}")
 
 
@@ -92,6 +110,7 @@ def demo_multiplicative() -> None:
     text = _read_nonempty("Nhập plaintext: ")
     key = int(_read_nonempty("Nhập key (phải khả nghịch với 36): "))
     alphabet = "Z36"
+    letters = ALPHABETS[alphabet]
     g = gcd(key, 36)
     print("Bước 1: Kiểm tra khả nghịch")
     print(f"  gcd({key}, 36) = {g}")
@@ -103,19 +122,34 @@ def demo_multiplicative() -> None:
         return
     inv = modinv(key, 36)
     print(f"  Khóa hợp lệ: {key}^(-1) mod 36 = {inv}")
-    print("Bước 2: Mã hóa từng ký tự")
+
+    print(f"Bước 2: Mã hóa từng ký tự (E(x) = (x * {key}) mod 36)")
     cipher = []
     for ch in text:
         lower = ch.lower()
-        if lower in ALPHABETS[alphabet]:
-            idx = ALPHABETS[alphabet].index(lower)
+        if lower in letters:
+            idx = letters.index(lower)
             enc = (idx * key) % 36
-            out = ALPHABETS[alphabet][enc]
-            cipher.append(out.upper() if ch.isupper() else out)
-            print(f"  {ch} -> idx={idx}, E(x)=({idx}*{key}) mod 36 = {enc} -> {out}")
+            out = letters[enc]
+            out_ch = out.upper() if ch.isupper() else out
+            cipher.append(out_ch)
+            print(f"  {ch} -> idx={idx}, E(x)=({idx} * {key}) mod 36 = {enc} -> {out_ch}")
         else:
             cipher.append(ch)
+            print(f"  {ch!r} -> giữ nguyên")
     cipher_text = "".join(cipher)
+
+    print(f"Bước 3: Giải mã từng ký tự (D(y) = (y * {inv}) mod 36)")
+    for ch in cipher_text:
+        lower = ch.lower()
+        if lower in letters:
+            idx = letters.index(lower)
+            dec_idx = (idx * inv) % 36
+            out = letters[dec_idx]
+            out_ch = out.upper() if ch.isupper() else out
+            print(f"  {ch} -> idx={idx}, D(y)=({idx} * {inv}) mod 36 = {dec_idx} -> {out_ch}")
+        else:
+            print(f"  {ch!r} -> giữ nguyên")
     dec = multiplicative_decrypt(cipher_text, key, alphabet)
     _print_result("Ciphertext", cipher_text)
     _print_result("Decrypted", dec)
@@ -129,30 +163,48 @@ def demo_affine() -> None:
     k1 = int(_read_nonempty("Nhập k1: "))
     k2 = int(_read_nonempty("Nhập k2: "))
     alphabet = "Z36"
+    letters = ALPHABETS[alphabet]
+    g = gcd(k1, 36)
     print("Bước 1: Kiểm tra nghịch đảo của k1")
-    print(f"  gcd({k1}, 36) = {gcd(k1, 36)}")
-    if gcd(k1, 36) != 1:
-        _print_pass_fail(False, f"k1={k1} không khả nghịch modulo 36 nên affine không hợp lệ.")
+    print(f"  gcd({k1}, 36) = {g}")
+    if g != 1:
+        _print_pass_fail(False, f"k1={k1} không khả nghịch modulo 36 (gcd={g} != 1) nên affine không hợp lệ.")
         return
-    inv = __import__("core.modular_arithmetic", fromlist=["modinv"]).modinv(k1, 36)
-    print(f"  k1_inverse = {inv}")
+    inv = modinv(k1, 36)
+    print(f"  k1_inverse = {k1}^(-1) mod 36 = {inv}")
+
+    print(f"Bước 2: Mã hóa từng ký tự (E(x) = ({k1}*x + {k2}) mod 36)")
     cipher = []
     for ch in text:
         lower = ch.lower()
-        if lower in ALPHABETS[alphabet]:
-            idx = ALPHABETS[alphabet].index(lower)
+        if lower in letters:
+            idx = letters.index(lower)
             enc = (k1 * idx + k2) % 36
-            out = ALPHABETS[alphabet][enc]
-            cipher.append(out.upper() if ch.isupper() else out)
-            print(f"  {ch} -> idx={idx}, E(x)=({k1}*{idx}+{k2}) mod 36 = {enc} -> {out}")
+            out = letters[enc]
+            out_ch = out.upper() if ch.isupper() else out
+            cipher.append(out_ch)
+            print(f"  {ch} -> idx={idx}, E(x)=({k1}*{idx} + {k2}) mod 36 = {enc} -> {out_ch}")
         else:
             cipher.append(ch)
+            print(f"  {ch!r} -> giữ nguyên")
     cipher_text = "".join(cipher)
+
+    print(f"Bước 3: Giải mã từng ký tự (D(y) = {inv}*(y - {k2}) mod 36)")
+    for ch in cipher_text:
+        lower = ch.lower()
+        if lower in letters:
+            idx = letters.index(lower)
+            dec_idx = (inv * (idx - k2)) % 36
+            out = letters[dec_idx]
+            out_ch = out.upper() if ch.isupper() else out
+            print(f"  {ch} -> idx={idx}, D(y)={inv}*({idx} - {k2}) mod 36 = {dec_idx} -> {out_ch}")
+        else:
+            print(f"  {ch!r} -> giữ nguyên")
     dec = affine_decrypt(cipher_text, k1, k2, alphabet)
     _print_result("Ciphertext", cipher_text)
     _print_result("Decrypted", dec)
-    ok = dec == text
-    _print_pass_fail(ok, "Affine decrypt khớp với plaintext" if ok else f"Affine không khớp: {dec!r} != {text!r}")
+    ok = dec.lower() == text.lower()
+    _print_pass_fail(ok, "Affine decrypt khớp với plaintext (không phân biệt hoa/thường trên Z36)" if ok else f"Affine không khớp: {dec!r} != {text!r}")
 
 
 def demo_vigenere() -> None:
@@ -161,27 +213,48 @@ def demo_vigenere() -> None:
     key = _read_nonempty("Nhập key: ")
     alphabet = "Z26"
     letters = ALPHABETS[alphabet]
-    print("Bước 1: Sinh key stream")
+    print("Bước 1: Sinh key stream tuần hoàn")
     key_letters = "".join(ch.lower() for ch in key if ch.isalpha())
     if not key_letters:
         _print_pass_fail(False, "Khóa Vigenere rỗng hoặc không chứa chữ cái.")
         return
-    print(f"  key stream = {key_letters}")
+    print(f"  key gốc = {key_letters}")
+
+    print("Bước 2: Mã hóa từng ký tự (E(x) = (x + k_i) mod 26)")
     cipher = []
     j = 0
     for ch in text:
         lower = ch.lower()
         if lower in letters:
             plain_index = letters.index(lower)
-            key_index = letters.index(key_letters[j % len(key_letters)])
+            key_ch = key_letters[j % len(key_letters)]
+            key_index = letters.index(key_ch)
             cipher_index = (plain_index + key_index) % len(letters)
             out = letters[cipher_index]
-            cipher.append(out.upper() if ch.isupper() else out)
-            print(f"  {ch} -> idx={plain_index}, key={key_letters[j % len(key_letters)]} -> ({plain_index}+{key_index}) mod 26 = {cipher_index} -> {out}")
+            out_ch = out.upper() if ch.isupper() else out
+            cipher.append(out_ch)
+            print(f"  {ch} (idx={plain_index}) + key={key_ch} (idx={key_index}) -> ({plain_index}+{key_index}) mod 26 = {cipher_index} -> {out_ch}")
             j += 1
         else:
             cipher.append(ch)
+            print(f"  {ch!r} -> giữ nguyên")
     cipher_text = "".join(cipher)
+
+    print("Bước 3: Giải mã từng ký tự (D(y) = (y - k_i) mod 26)")
+    j = 0
+    for ch in cipher_text:
+        lower = ch.lower()
+        if lower in letters:
+            cipher_index = letters.index(lower)
+            key_ch = key_letters[j % len(key_letters)]
+            key_index = letters.index(key_ch)
+            plain_index = (cipher_index - key_index) % len(letters)
+            out = letters[plain_index]
+            out_ch = out.upper() if ch.isupper() else out
+            print(f"  {ch} (idx={cipher_index}) - key={key_ch} (idx={key_index}) -> ({cipher_index}-{key_index}) mod 26 = {plain_index} -> {out_ch}")
+            j += 1
+        else:
+            print(f"  {ch!r} -> giữ nguyên")
     dec = vigenere_decrypt(cipher_text, key, alphabet)
     _print_result("Ciphertext", cipher_text)
     _print_result("Decrypted", dec)
@@ -195,11 +268,12 @@ def demo_autokey() -> None:
     key = _read_nonempty("Nhập key: ")
     alphabet = "Z26"
     letters = ALPHABETS[alphabet]
-    print("Bước 1: Tạo key stream theo autokey")
     key_letters = "".join(ch.lower() for ch in key if ch.isalpha())
     if not key_letters:
         _print_pass_fail(False, "Khóa Autokey không hợp lệ.")
         return
+
+    print("Bước 1: Tạo key stream tự sinh & Mã hóa từng ký tự (E(x) = (x + k_i) mod 26)")
     plain_chars = []
     cipher = []
     for ch in text:
@@ -208,17 +282,42 @@ def demo_autokey() -> None:
             plain_index = letters.index(lower)
             if len(plain_chars) < len(key_letters):
                 key_char = key_letters[len(plain_chars)]
+                src = "khóa đầu"
             else:
                 key_char = plain_chars[len(plain_chars) - len(key_letters)]
+                src = "plaintext"
             key_index = letters.index(key_char)
             cipher_index = (plain_index + key_index) % len(letters)
             out = letters[cipher_index]
-            cipher.append(out.upper() if ch.isupper() else out)
+            out_ch = out.upper() if ch.isupper() else out
+            cipher.append(out_ch)
             plain_chars.append(lower)
-            print(f"  {ch} -> key={key_char}, ({plain_index}+{key_index}) mod 26 = {cipher_index} -> {out}")
+            print(f"  {ch} (idx={plain_index}) + key={key_char} [{src}, idx={key_index}] -> ({plain_index}+{key_index}) mod 26 = {cipher_index} -> {out_ch}")
         else:
             cipher.append(ch)
+            print(f"  {ch!r} -> giữ nguyên")
     cipher_text = "".join(cipher)
+
+    print("Bước 2: Giải mã từng ký tự & tái tạo key stream động (D(y) = (y - k_i) mod 26)")
+    recovered_plain = []
+    for ch in cipher_text:
+        lower = ch.lower()
+        if lower in letters:
+            if len(recovered_plain) < len(key_letters):
+                key_char = key_letters[len(recovered_plain)]
+                src = "khóa đầu"
+            else:
+                key_char = recovered_plain[len(recovered_plain) - len(key_letters)]
+                src = "plaintext đã giải"
+            key_index = letters.index(key_char)
+            cipher_index = letters.index(lower)
+            plain_index = (cipher_index - key_index) % len(letters)
+            out = letters[plain_index]
+            out_ch = out.upper() if ch.isupper() else out
+            recovered_plain.append(out.lower())
+            print(f"  {ch} (idx={cipher_index}) - key={key_char} [{src}, idx={key_index}] -> ({cipher_index}-{key_index}) mod 26 = {plain_index} -> {out_ch}")
+        else:
+            print(f"  {ch!r} -> giữ nguyên")
     dec = autokey_decrypt(cipher_text, key, alphabet)
     _print_result("Ciphertext", cipher_text)
     _print_result("Decrypted", dec)
@@ -231,18 +330,50 @@ def demo_hill() -> None:
     text = _read_nonempty("Nhập plaintext: ")
     matrix_raw = _read_nonempty("Nhập ma trận vuông 2x2 hoặc 3x3 dạng 'a,b;c,d': ")
     key = _parse_matrix(matrix_raw)
+    letters = ALPHABETS["Z26"]
+    size = len(key)
     det = determinant_mod(key, 26)
-    print(f"Bước 1: Kiểm tra định thức det(K) = {det}")
-    print(f"  gcd(det(K), 26) = {gcd(det, 26)}")
-    if gcd(det, 26) != 1:
-        _print_pass_fail(False, f"Khóa ma trận không khả nghịch vì gcd(det(K), 26) != 1.")
+    g = gcd(det, 26)
+    print(f"Bước 1: Kiểm tra khả nghịch ma trận khóa K = {key}")
+    print(f"  det(K) mod 26 = {det}")
+    print(f"  gcd(det(K), 26) = {g}")
+    if g != 1:
+        _print_pass_fail(False, f"Khóa ma trận không khả nghịch vì gcd(det(K), 26) = {g} != 1.")
         return
+    inv_key = invert_matrix_mod(key, 26)
+    print(f"  Ma trận nghịch đảo K^(-1) mod 26 = {inv_key}")
+
+    prepared = "".join(ch.lower() for ch in text if ch.lower() in letters)
+    padded = prepared
+    if len(padded) % size != 0:
+        pad_len = size - (len(padded) % size)
+        padded += "x" * pad_len
+        print(f"  Chuẩn hóa & thêm padding 'x': {prepared!r} -> {padded!r}")
+
+    print(f"Bước 2: Mã hóa từng block kích thước {size} (C = K * P mod 26)")
+    for i in range(0, len(padded), size):
+        block = padded[i:i + size]
+        vec = [letters.index(ch) for ch in block]
+        raw = matrix_vector_multiply(key, vec)
+        enc_vec = [v % 26 for v in raw]
+        enc_block = "".join(letters[v] for v in enc_vec)
+        print(f"  Block {block!r} -> {vec} -> K*v={raw} -> mod 26={enc_vec} -> {enc_block!r}")
     cipher = hill_encrypt(text, key, alphabet="Z26", trace=False)
+
+    print(f"Bước 3: Giải mã từng block kích thước {size} (P = K^(-1) * C mod 26)")
+    cipher_lower = "".join(ch.lower() for ch in cipher if ch.lower() in letters)
+    for i in range(0, len(cipher_lower), size):
+        block = cipher_lower[i:i + size]
+        vec = [letters.index(ch) for ch in block]
+        raw = matrix_vector_multiply(inv_key, vec)
+        dec_vec = [v % 26 for v in raw]
+        dec_block = "".join(letters[v] for v in dec_vec)
+        print(f"  Block {block!r} -> {vec} -> K^(-1)*v={raw} -> mod 26={dec_vec} -> {dec_block!r}")
     dec = hill_decrypt(cipher, key, alphabet="Z26", trace=False)
     _print_result("Ciphertext", cipher)
     _print_result("Decrypted", dec)
-    ok = dec == text.lower().replace(" ", "")
-    _print_pass_fail(ok, "Hill round-trip đúng" if ok else f"Hill không khôi phục đúng: {dec!r} != {text.lower().replace(' ', '')!r}")
+    ok = dec.lower() == prepared
+    _print_pass_fail(ok, "Hill round-trip đúng" if ok else f"Hill không khôi phục đúng: {dec!r} != {prepared!r}")
 
 
 def demo_des() -> None:
@@ -252,13 +383,14 @@ def demo_des() -> None:
     if len(text) != 16 or len(key) != 16:
         _print_pass_fail(False, "DES yêu cầu plaintext và key phải là hex 16 ký tự (64-bit).")
         return
-    print("Bước 1: Chạy DES theo Feistel")
-    cipher = des_encrypt(text, key)
-    dec = des_decrypt(cipher, key)
+    print("Bước 1: Mã hóa DES (16 vòng Feistel, K01 -> K16)")
+    cipher = des_encrypt(text, key, trace=True)
+    print("Bước 2: Giải mã DES (16 vòng Feistel, khóa đảo ngược K16 -> K01)")
+    dec = des_decrypt(cipher, key, trace=True)
     _print_result("Ciphertext", cipher)
     _print_result("Decrypted", dec)
     ok = dec.upper() == text.upper()
-    _print_pass_fail(ok, "DES chặn 64-bit khôi phục đúng plaintext" if ok else f"DES không khôi phục đúng: {dec.upper()} != {text.upper()}")
+    _print_pass_fail(ok, "DES block 64-bit khôi phục đúng plaintext" if ok else f"DES không khôi phục đúng: {dec.upper()} != {text.upper()}")
 
 
 def demo_aes() -> None:
@@ -268,9 +400,10 @@ def demo_aes() -> None:
     if len(text) != 32 or len(key) != 32:
         _print_pass_fail(False, "AES-128 yêu cầu plaintext và key phải là hex 32 ký tự (128-bit).")
         return
-    print("Bước 1: Chạy AES-128 theo AddRoundKey, SubBytes, ShiftRows, MixColumns")
-    cipher = aes_encrypt(text, key)
-    dec = aes_decrypt(cipher, key)
+    print("Bước 1: Mã hóa AES-128 (AddRoundKey, SubBytes, ShiftRows, MixColumns)")
+    cipher = aes_encrypt(text, key, trace=True)
+    print("Bước 2: Giải mã AES-128 (AddRoundKey, InvShiftRows, InvSubBytes, InvMixColumns)")
+    dec = aes_decrypt(cipher, key, trace=True)
     _print_result("Ciphertext", cipher)
     _print_result("Decrypted", dec)
     ok = dec.upper() == text.upper()
@@ -309,30 +442,33 @@ def main() -> None:
     while True:
         show_main_menu()
         choice = input("Chọn chức năng: ").strip()
-        if choice == "0":
-            print("Tạm biệt.")
-            break
-        elif choice == "10":
-            import subprocess
-            print("\nBắt đầu chạy pytest -q trong terminal tương tác...")
-            subprocess.run(["python3", "-m", "pytest", "-q"], check=False)
-        elif choice == "1":
-            demo_shift()
-        elif choice == "2":
-            demo_multiplicative()
-        elif choice == "3":
-            demo_affine()
-        elif choice == "4":
-            demo_vigenere()
-        elif choice == "5":
-            demo_autokey()
-        elif choice == "6":
-            demo_hill()
-        elif choice == "7":
-            demo_des()
-        elif choice == "8":
-            demo_aes()
-        elif choice == "9":
-            demo_all()
-        else:
-            print("Tùy chọn không hợp lệ. Vui lòng chọn từ menu.")
+        try:
+            if choice == "0":
+                print("Tạm biệt.")
+                break
+            elif choice == "10":
+                import subprocess
+                print("\nBắt đầu chạy pytest -q trong terminal tương tác...")
+                subprocess.run(["python3", "-m", "pytest", "-q"], check=False)
+            elif choice == "1":
+                demo_shift()
+            elif choice == "2":
+                demo_multiplicative()
+            elif choice == "3":
+                demo_affine()
+            elif choice == "4":
+                demo_vigenere()
+            elif choice == "5":
+                demo_autokey()
+            elif choice == "6":
+                demo_hill()
+            elif choice == "7":
+                demo_des()
+            elif choice == "8":
+                demo_aes()
+            elif choice == "9":
+                demo_all()
+            else:
+                print("Tùy chọn không hợp lệ. Vui lòng chọn từ menu.")
+        except ValueError as exc:
+            _print_pass_fail(False, str(exc))
